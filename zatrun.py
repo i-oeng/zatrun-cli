@@ -22,7 +22,7 @@ MAX_DEPOSIT_USD = 5  # the provider holds deposits, so keep them small
 LOGO = """\
 ▀█ ▄▀█ ▀█▀ █▀█ █ █ █▄ █
 █▄ █▀█  █  █▀▄ █▄█ █ ▀█"""
-AMBER, DIM = "38;5;214", "38;5;136"  # one colour, bright and dim, like an old amber monitor
+BRIGHT, DIM = "38;5;114", "38;5;65"  # one colour, bright and dim, like an old green monitor
 
 
 def fancy(stream):
@@ -30,7 +30,7 @@ def fancy(stream):
     return stream.isatty() and "NO_COLOR" not in os.environ
 
 
-def paint(text, colour=AMBER, stream=None):
+def paint(text, colour=BRIGHT, stream=None):
     return f"\x1b[{colour}m{text}\x1b[0m" if fancy(stream or sys.stdout) else text
 
 
@@ -50,7 +50,7 @@ def busy(label):
     def spin():
         for frame in itertools.cycle("█▓▒░▒▓"):
             clock = "{}:{:02d}".format(*divmod(int(time.time() - start), 60))
-            print(f"\r{paint(frame, AMBER, sys.stderr)} {paint(f'{label} {clock}', DIM, sys.stderr)}", end="",
+            print(f"\r{paint(frame, BRIGHT, sys.stderr)} {paint(f'{label} {clock}', DIM, sys.stderr)}", end="",
                   file=sys.stderr, flush=True)
             if done.wait(0.12):
                 break
@@ -65,11 +65,14 @@ def busy(label):
 
 
 def qr(link):
-    """The QR code as text: two pixels in each character, lit amber on black whatever the terminal's own colours are."""
+    """The QR code as text: two pixels in each character, lit green on black whatever the terminal's own colours are.
+    The lit border is what scanners need to find the code. 2 pixels (4 is standard) read well in our tests as long as
+    black follows, so white terminals get a black frame."""
     import segno
-    rows = [[not dark for dark in row] for row in segno.make(link, error="l").matrix_iter(border=4)]
-    rows += [[False] * len(rows[0])] * (len(rows) % 2)
-    return ["\x1b[38;5;214;48;5;16m" + "".join(" ▄▀█"[2 * a + b] for a, b in zip(top, low)) + "\x1b[0m"
+    rows = [[not dark for dark in row] for row in segno.make(link, error="l").matrix_iter(border=2)]
+    rows = [[False, *row, False] for row in rows]
+    rows = [[False] * len(rows[0]), *rows, *[[False] * len(rows[0])] * (1 + len(rows) % 2)]
+    return [f"\x1b[{BRIGHT};48;5;16m" + "".join(" ▄▀█"[2 * a + b] for a, b in zip(top, low)) + "\x1b[0m"
             for top, low in zip(rows[::2], rows[1::2])]
 
 
@@ -147,11 +150,11 @@ def deposit(args):
     with busy("reading your credit"):
         before = balance()
     code = qr(link)
-    if shutil.get_terminal_size().columns < 65:
-        say("Window too narrow for the QR code: 65 columns needed.", AMBER)
+    if shutil.get_terminal_size().columns < 63:
+        say("Window too narrow for the QR code: 63 columns needed.", BRIGHT)
     else:
         print(*code, sep="\n", file=sys.stderr)
-    say(f"\n${args.usd:g} = {zats / 10**8:.8f} ZEC", AMBER)
+    say(f"\n${args.usd:g} = {zats / 10**8:.8f} ZEC", BRIGHT)
     say("keep the memo, it is your key\n")
     say(link + "\n")
     deadline = time.time() + 900
