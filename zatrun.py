@@ -5,11 +5,15 @@ it needs no wallet and can only spend what you deposited. Answers go to stdout, 
 """
 import argparse
 import base64
+import contextlib
+import itertools
 import json
 import os
 import re
 import secrets
+import shutil
 import sys
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -19,8 +23,58 @@ KEY_FILE = os.environ.get("ZATRUN_KEY_FILE", os.path.join(os.path.expanduser("~"
 MAX_DEPOSIT_USD = 5  # the provider holds deposits, so keep them small
 
 
-def say(*text):
-    print(*text, file=sys.stderr, flush=True)
+LOGO = """\
+▀█ ▄▀█ ▀█▀ █▀█ █ █ █▄ █
+█▄ █▀█  █  █▀▄ █▄█ █ ▀█"""
+AMBER, DIM = "38;5;214", "38;5;136"  # one colour, bright and dim, like an old amber monitor
+
+
+def fancy(stream):
+    """Colour and motion only for a person at a terminal; pipes and agents get plain text."""
+    return stream.isatty() and "NO_COLOR" not in os.environ
+
+
+def paint(text, colour=AMBER, stream=None):
+    return f"\x1b[{colour}m{text}\x1b[0m" if fancy(stream or sys.stdout) else text
+
+
+def say(text="", colour=DIM):
+    print(paint(text, colour, sys.stderr), file=sys.stderr, flush=True)
+
+
+@contextlib.contextmanager
+def busy(label):
+    """A small animation with a clock while we wait."""
+    if not fancy(sys.stderr):
+        yield
+        return
+    done, start = threading.Event(), time.time()
+    label = label[:max(0, shutil.get_terminal_size().columns - 10)]  # a wrapped line could not be redrawn
+
+    def spin():
+        for frame in itertools.cycle("█▓▒░▒▓"):
+            clock = "{}:{:02d}".format(*divmod(int(time.time() - start), 60))
+            print(f"\r{paint(frame, AMBER, sys.stderr)} {paint(f'{label} {clock}', DIM, sys.stderr)}", end="",
+                  file=sys.stderr, flush=True)
+            if done.wait(0.12):
+                break
+        print("\r\x1b[K", end="", file=sys.stderr, flush=True)
+    t = threading.Thread(target=spin, daemon=True)
+    t.start()
+    try:
+        yield
+    finally:
+        done.set()
+        t.join()
+
+
+def qr(link):
+    """The QR code as text: two pixels in each character, lit amber on black whatever the terminal's own colours are."""
+    import segno
+    rows = [[not dark for dark in row] for row in segno.make(link, error="l").matrix_iter(border=4)]
+    rows += [[False] * len(rows[0])] * (len(rows) % 2)
+    return ["\x1b[38;5;214;48;5;16m" + "".join(" ▄▀█"[2 * a + b] for a, b in zip(top, low)) + "\x1b[0m"
+            for top, low in zip(rows[::2], rows[1::2])]
 
 
 def call(path, body=None, timeout=60):
@@ -76,14 +130,15 @@ def show(args, data, text):
 
 def models(args):
     prices = info()["prices"]
-    show(args, prices, "\n".join(f"{m:<44} {p['zats']:>7} zats" + (f"  ${p['usd']}" if p["usd"] else "")
+    show(args, prices, "\n".join(f"{paint(f'{m:<36}')} {p['zats']:>6} zats" + paint(f"  ${p['usd']}" if p["usd"] else "", DIM)
                                  for m, p in prices.items()))
 
 
 def deposit(args):
     if not 0 < args.usd <= MAX_DEPOSIT_USD:
         sys.exit(f"zatrun: deposit between $0 and ${MAX_DEPOSIT_USD}")
-    offer = info()
+    with busy("connecting"):
+        offer = info()
     price = next(iter(offer["prices"].values()))
     if not price["usd"]:
         sys.exit("zatrun: this provider has no dollar prices")
@@ -93,35 +148,31 @@ def deposit(args):
     link = f"zcash:{offer['payTo']}?amount={zats // 10**8}.{zats % 10**8:08d}&memo={memo}"
     if args.json:  # for agents: hand the link to the person, then ask for the balance
         return print(json.dumps({"pay_link": link, "zats": zats, "then": "zatrun balance"}))
-    before = balance()
-    import segno
-    segno.make(link, error="l").terminal(out=sys.stderr, compact=True)
-    say(f"Scan with a Zcash wallet to deposit ${args.usd:g} ({zats / 10**8:.8f} ZEC). Keep the memo: it is your secret key.")
-    say(f"On this device: {link}")
-    say(f"Your key is in {KEY_FILE}: back it up, a lost key cannot be replaced. Terms: zatrun terms")
-    say("Waiting for the payment (usually under 2 minutes). Ctrl+C is safe: 'zatrun balance' finds it later.")
+    with busy("reading your credit"):
+        before = balance()
+    code = qr(link)
+    if shutil.get_terminal_size().columns < 65:
+        say("Make this window at least 65 columns wide and run this again, or open the link below on this device.", AMBER)
+    else:
+        print(*code, sep="\n", file=sys.stderr)
+    say(f"\n${args.usd:g} = {zats / 10**8:.8f} ZEC", AMBER)
+    say("Scan with any Zcash wallet; it usually takes under 2 minutes.\nLeave the memo as it is: it is your secret key.\n")
+    say(f"link   {link}")
+    say(f"key    {KEY_FILE} (back it up, it cannot be replaced)")
+    say("terms  zatrun terms\n")
     deadline = time.time() + 900
-    while time.time() < deadline:
-        time.sleep(5)
-        now = balance()
-        if now > before:
-            return print(f"Received. Credit: {now} zats")
+    with busy("waiting for the payment. Ctrl+C is safe"):
+        while time.time() < deadline:
+            time.sleep(5)
+            now = balance()
+            if now > before:
+                break
+    if now > before:
+        return print(paint("PAID") + f"  {now} zats of credit")
     sys.exit("zatrun: nothing arrived yet, check later with: zatrun balance")
 
 
-def ask(args):
-    text = " ".join(t for t in args.text if t != "-")
-    if "-" in args.text:  # only when asked: an agent's stdin is often open and silent, and reading it would hang
-        text = "\n\n".join(t for t in (text, sys.stdin.read().strip()) if t)
-    if not text:
-        sys.exit('zatrun: nothing to ask. Example: zatrun ask "why is the sky blue?"')
-    secret, prices = key(), info()["prices"]
-    model = args.model or next(iter(prices))
-    if model not in prices:
-        sys.exit(f"zatrun: no model {model}, choose from: {', '.join(prices)}")
-    # the same request id on every try, so a lost answer is never charged twice; the cap is the price just shown
-    body = {"model": model, "input": text, "account": secret, "request_id": secrets.token_hex(16),
-            "max_price_zats": int(prices[model]["zats"] * 1.05) + 1}
+def run_job(body):
     deadline, failures = time.time() + 330, 0
     while True:
         try:
@@ -132,22 +183,42 @@ def ask(args):
                 sys.exit(f"zatrun: no connection ({e})")
             status = 202
         if status != 202:
-            break
+            return status, got
         if time.time() > deadline:
             sys.exit("zatrun: no answer in time")
         time.sleep(3)
+
+
+def ask(args):
+    text = " ".join(t for t in args.text if t != "-")
+    if "-" in args.text:  # only when asked: an agent's stdin is often open and silent, and reading it would hang
+        text = "\n\n".join(t for t in (text, sys.stdin.read().strip()) if t)
+    if not text:
+        sys.exit('zatrun: nothing to ask. Example: zatrun ask "why is the sky blue?"')
+    secret = key()
+    with busy("connecting"):
+        prices = info()["prices"]
+    model = args.model or next(iter(prices))
+    if model not in prices:
+        sys.exit(f"zatrun: no model {model}, choose from: {', '.join(prices)}")
+    # the same request id on every try, so a lost answer is never charged twice; the cap is the price just shown
+    body = {"model": model, "input": text, "account": secret, "request_id": secrets.token_hex(16),
+            "max_price_zats": int(prices[model]["zats"] * 1.05) + 1}
+    with busy(model.split("/")[-1]):
+        status, got = run_job(body)
     if status == 402:
         sys.exit("zatrun: not enough credit, run: zatrun deposit")
     ok((status, got))
     # no control characters: a model's answer must not be able to drive the terminal
     show(args, got, re.sub(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]", "", got["output"]))
     if not args.json:
-        say(f"[{got['price_zats']} zats, {got['balance_zats']} left]")
+        say(f"\n{got['price_zats']} zats, {got['balance_zats']} left")
 
 
 def show_balance(args):
-    zats = balance()
-    show(args, {"balance_zats": zats}, f"{zats} zats ({zats / 10**8:.8f} ZEC)")
+    with busy("checking the chain"):
+        zats = balance()
+    show(args, {"balance_zats": zats}, paint(f"{zats} zats") + paint(f"  {zats / 10**8:.8f} ZEC", DIM))
 
 
 def refund(args):
@@ -171,12 +242,24 @@ def terms(args):
     show(args, got, f"{got['terms']}\nOperator: {got['contact']}")
 
 
+def home(args):
+    print("\n" + paint(LOGO) + paint("\nAI answers for shielded ZEC. No account.\n", DIM))
+    for command, text in (("deposit 1", "add $1 with a QR code"), ('ask "..."', "ask a model"), ("balance", "credit left"),
+                          ("models", "models and prices"), ("refund <address>", "get unused credit back"),
+                          ('gpu rent "RTX 4090" @me', "join the GPU waitlist"), ("terms", "read before you pay")):
+        print(f"  zatrun {paint(f'{command:<26}')}{paint(text, DIM)}")
+    print()
+
+
 def main():
     for stream in sys.stdin, sys.stdout, sys.stderr:
         stream.reconfigure(encoding="utf8")
+    if os.name == "nt":
+        os.system("")  # turns on colour codes in the old Windows console
     p = argparse.ArgumentParser(prog="zatrun", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--json", action="store_true", help="machine readable output (put it before the command)")
-    sub = p.add_subparsers(required=True, metavar="command")
+    sub = p.add_subparsers(metavar="command")
+    p.set_defaults(run=home)
 
     def command(name, run, text):
         c = sub.add_parser(name, help=text, description=text)
