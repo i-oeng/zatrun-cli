@@ -1,6 +1,6 @@
 # zatrun
 
-Buy AI answers from the terminal, paid in shielded ZEC (Zcash). No account, no email. For people and for AI agents.
+Buy AI answers from the terminal, paid in shielded ZEC (Zcash).
 
 ```bash
 uv tool install git+https://github.com/i-oeng/zatrun-cli    # or: pipx install git+https://github.com/i-oeng/zatrun-cli

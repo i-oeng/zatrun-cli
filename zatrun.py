@@ -1,8 +1,4 @@
-"""zatrun: buy AI answers from the terminal, paid in shielded ZEC. No account, no email.
-
-You pay a deposit once from any Zcash wallet, then each answer is taken from it. An AI agent can use the same command:
-it needs no wallet and can only spend what you deposited. Answers go to stdout, everything else to stderr.
-"""
+"""AI answers paid in shielded ZEC. Answers go to stdout, everything else to stderr."""
 import argparse
 import base64
 import contextlib
@@ -152,23 +148,21 @@ def deposit(args):
         before = balance()
     code = qr(link)
     if shutil.get_terminal_size().columns < 65:
-        say("Make this window at least 65 columns wide and run this again, or open the link below on this device.", AMBER)
+        say("Window too narrow for the QR code: 65 columns needed.", AMBER)
     else:
         print(*code, sep="\n", file=sys.stderr)
     say(f"\n${args.usd:g} = {zats / 10**8:.8f} ZEC", AMBER)
-    say("Scan with any Zcash wallet; it usually takes under 2 minutes.\nLeave the memo as it is: it is your secret key.\n")
-    say(f"link   {link}")
-    say(f"key    {KEY_FILE} (back it up, it cannot be replaced)")
-    say("terms  zatrun terms\n")
+    say("keep the memo, it is your key\n")
+    say(link + "\n")
     deadline = time.time() + 900
-    with busy("waiting for the payment. Ctrl+C is safe"):
+    with busy("waiting"):
         while time.time() < deadline:
             time.sleep(5)
             now = balance()
             if now > before:
                 break
     if now > before:
-        return print(paint("PAID") + f"  {now} zats of credit")
+        return print(paint("PAID") + f"  {now} zats\n" + paint(f"back up {KEY_FILE}", DIM))
     sys.exit("zatrun: nothing arrived yet, check later with: zatrun balance")
 
 
@@ -234,7 +228,7 @@ def refund(args):
 
 def gpu(args):
     got = ok(call("/waitlist", {"side": args.side, "gpu": args.card, "contact": args.contact}))
-    show(args, got, "GPU rental is not open yet. You are on the waitlist, we will contact you.")
+    show(args, got, "On the waitlist. GPU rental is not open yet.")
 
 
 def terms(args):
@@ -243,11 +237,11 @@ def terms(args):
 
 
 def home(args):
-    print("\n" + paint(LOGO) + paint("\nAI answers for shielded ZEC. No account.\n", DIM))
-    for command, text in (("deposit 1", "add $1 with a QR code"), ('ask "..."', "ask a model"), ("balance", "credit left"),
-                          ("models", "models and prices"), ("refund <address>", "get unused credit back"),
-                          ('gpu rent "RTX 4090" @me', "join the GPU waitlist"), ("terms", "read before you pay")):
-        print(f"  zatrun {paint(f'{command:<26}')}{paint(text, DIM)}")
+    print("\n" + paint(LOGO) + "\n")
+    for command, text in (("deposit 1", "add $1"), ('ask "..."', "ask a model"), ("balance", "credit left"),
+                          ("models", "prices"), ("refund <address>", "credit back"),
+                          ('gpu rent "RTX 4090" @me', "GPU waitlist"), ("terms", "")):
+        print(f"  {paint(f'{command:<26}')}{paint(text, DIM)}".rstrip())
     print()
 
 
