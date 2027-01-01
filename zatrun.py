@@ -175,7 +175,11 @@ def deposit(args):
     say()
     for text, colour in (f"${args.usd:g} = {zats / 10**8:.8f} ZEC", BRIGHT), ("keep the memo, it is your key", DIM):
         say(" " * ((columns - len(text)) // 2) + text, colour)
-    say("\n" + link + "\n")
+    say("\nOr fill in these three. Without the memo the payment is not credited.")
+    for name, value in ("address", offer["payTo"]), ("amount", f"{zats / 10**8:.8f}"), ("memo", f"credit-{secret}"):
+        say(name)
+        say(value, BRIGHT)  # on its own line, so it can be copied whole
+    say(f"\nPayment link, for wallets that open one:\n{link}\n")
     deadline = time.time() + 900
     with busy("waiting", (columns - 14) // 2):
         while time.time() < deadline:
