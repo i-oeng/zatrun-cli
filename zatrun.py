@@ -39,18 +39,18 @@ def say(text="", colour=DIM):
 
 
 @contextlib.contextmanager
-def busy(label):
+def busy(label, indent=0):
     """A small animation with a clock while we wait."""
     if not fancy(sys.stderr):
         yield
         return
     done, start = threading.Event(), time.time()
-    label = label[:max(0, shutil.get_terminal_size().columns - 10)]  # a wrapped line could not be redrawn
+    label = label[:max(0, shutil.get_terminal_size().columns - 10 - indent)]  # a wrapped line could not be redrawn
 
     def spin():
         for frame in itertools.cycle("█▓▒░▒▓"):
             clock = "{}:{:02d}".format(*divmod(int(time.time() - start), 60))
-            print(f"\r{paint(frame, BRIGHT, sys.stderr)} {paint(f'{label} {clock}', DIM, sys.stderr)}", end="",
+            print(f"\r{' ' * indent}{paint(frame, BRIGHT, sys.stderr)} {paint(f'{label} {clock}', DIM, sys.stderr)}", end="",
                   file=sys.stderr, flush=True)
             if done.wait(0.12):
                 break
@@ -64,16 +64,33 @@ def busy(label):
         t.join()
 
 
+def small_blocks():
+    """Whether the terminal can draw six pixels in a character. Others get two, which every terminal can draw.
+    shortcut: knows these terminals only, and not their version; add others when someone has checked them."""
+    return "WT_SESSION" in os.environ or "KITTY_WINDOW_ID" in os.environ or \
+        os.environ.get("TERM_PROGRAM") in ("WezTerm", "ghostty")
+
+
 def qr(link):
-    """The QR code as text: two pixels in each character, lit green on black whatever the terminal's own colours are.
+    """The QR code as text, lit green on black whatever the terminal's own colours are.
     The lit border is what scanners need to find the code. 2 pixels (4 is standard) read well in our tests as long as
     black follows, so white terminals get a black frame."""
     import segno
     rows = [[not dark for dark in row] for row in segno.make(link, error="l").matrix_iter(border=2)]
-    rows = [[False, *row, False] for row in rows]
-    rows = [[False] * len(rows[0]), *rows, *[[False] * len(rows[0])] * (1 + len(rows) % 2)]
-    return [f"\x1b[{BRIGHT};48;5;16m" + "".join(" ▄▀█"[2 * a + b] for a, b in zip(top, low)) + "\x1b[0m"
-            for top, low in zip(rows[::2], rows[1::2])]
+    wide, tall = (2, 3) if small_blocks() else (1, 2)
+    width = len(rows) + 2
+    width += width % wide
+    rows = [[False] * width, *([False, *row, *[False] * (width - 1 - len(row))] for row in rows), [False] * width]
+    rows += [[False] * width] * (-len(rows) % tall)
+
+    def block(x, y):
+        bits = sum(rows[y + i // wide][x + i % wide] << i for i in range(wide * tall))
+        if tall == 2:
+            return " ▀▄█"[bits]
+        # Unicode leaves out the four of the 64 patterns that older characters already cover
+        return {0: " ", 21: "▌", 42: "▐", 63: "█"}.get(bits) or chr(0x1FB00 + bits - 1 - (bits > 21) - (bits > 42))
+    return [f"\x1b[{BRIGHT};48;5;16m" + "".join(block(x, y) for x in range(0, width, wide)) + "\x1b[0m"
+            for y in range(0, len(rows), tall)]
 
 
 def call(path, body=None, timeout=60):
@@ -149,16 +166,18 @@ def deposit(args):
         return print(json.dumps({"pay_link": link, "zats": zats, "then": "zatrun balance"}))
     with busy("reading your credit"):
         before = balance()
-    code = qr(link)
-    if shutil.get_terminal_size().columns < 63:
-        say("Window too narrow for the QR code: 63 columns needed.", BRIGHT)
+    code, columns = qr(link), shutil.get_terminal_size().columns
+    width = len(re.sub(r"\x1b\[[0-9;]*m", "", code[0]))
+    if columns < width:
+        say(f"Window too narrow for the QR code: {width} columns needed.", BRIGHT)
     else:
-        print(*code, sep="\n", file=sys.stderr)
-    say(f"\n${args.usd:g} = {zats / 10**8:.8f} ZEC", BRIGHT)
-    say("keep the memo, it is your key\n")
-    say(link + "\n")
+        print("", *(" " * ((columns - width) // 2) + line for line in code), sep="\n", file=sys.stderr)
+    say()
+    for text, colour in (f"${args.usd:g} = {zats / 10**8:.8f} ZEC", BRIGHT), ("keep the memo, it is your key", DIM):
+        say(" " * ((columns - len(text)) // 2) + text, colour)
+    say("\n" + link + "\n")
     deadline = time.time() + 900
-    with busy("waiting"):
+    with busy("waiting", (columns - 14) // 2):
         while time.time() < deadline:
             time.sleep(5)
             now = balance()

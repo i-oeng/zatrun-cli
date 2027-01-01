@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "zatrun"
-version = "0.3.0"
+version = "0.4.0"
 description = "Buy AI answers from the terminal, paid in shielded ZEC"
 readme = "README.md"
 license = { text = "MIT" }
