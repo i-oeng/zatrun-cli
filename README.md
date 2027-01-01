@@ -14,7 +14,7 @@ zatrun gpu rent "RTX 4090" @me          # GPU rental is not open yet: joins the 
 zatrun terms                            # what is stored, refunds, what is not allowed
 ```
 
-The QR code is 32 columns wide in Windows Terminal, kitty, WezTerm and Ghostty, and 63 columns in other terminals. Pay from any Zcash wallet that keeps the memo: the memo is what ties the payment to your credit.
+The QR code is 24 columns wide in Windows Terminal, kitty, WezTerm and Ghostty, and 47 columns in other terminals. You get your own deposit address, so no memo is needed: pay from any Zcash wallet that can send to a `u1` address, by QR code or by copying the address.
 
 ## For AI agents
 

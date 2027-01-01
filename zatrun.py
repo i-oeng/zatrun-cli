@@ -1,6 +1,5 @@
 """AI answers paid in shielded ZEC. Answers go to stdout, everything else to stderr."""
 import argparse
-import base64
 import contextlib
 import itertools
 import json
@@ -160,8 +159,10 @@ def deposit(args):
         sys.exit("zatrun: this provider has no dollar prices")
     zats = round(args.usd / price["usd"] * price["zats"])
     secret = key(create=True)
-    memo = base64.urlsafe_b64encode(f"credit-{secret}".encode()).decode().rstrip("=")
-    link = f"zcash:{offer['payTo']}?amount={zats // 10**8}.{zats % 10**8:08d}&memo={memo}"
+    with busy("getting your address"):
+        address = ok(call("/deposit_address", {"account": secret}, timeout=150))["address"]
+    amount = f"{zats // 10**8}.{zats % 10**8:08d}"
+    link = f"zcash:{address}?amount={amount}"
     if args.json:  # for agents: hand the link to the person, then ask for the balance
         return print(json.dumps({"pay_link": link, "zats": zats, "then": "zatrun balance"}))
     with busy("reading your credit"):
@@ -173,10 +174,10 @@ def deposit(args):
     else:
         print("", *(" " * ((columns - width) // 2) + line for line in code), sep="\n", file=sys.stderr)
     say()
-    for text, colour in (f"${args.usd:g} = {zats / 10**8:.8f} ZEC", BRIGHT), ("keep the memo, it is your key", DIM):
+    for text, colour in (f"${args.usd:g} = {amount} ZEC", BRIGHT), ("this address is yours only, no memo needed", DIM):
         say(" " * ((columns - len(text)) // 2) + text, colour)
-    say("\nOr fill in these three. Without the memo the payment is not credited.")
-    for name, value in ("address", offer["payTo"]), ("amount", f"{zats / 10**8:.8f}"), ("memo", f"credit-{secret}"):
+    say()
+    for name, value in ("address", address), ("amount", amount):
         say(name)
         say(value, BRIGHT)  # on its own line, so it can be copied whole
     say(f"\nPayment link, for wallets that open one:\n{link}\n")
